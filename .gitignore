@@ -1,0 +1,33 @@
+# Gradle / build
+.gradle/
+.kotlin/
+build/
+app/build/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# IDE / sistema
+*.iml
+.idea/
+local.properties
+.DS_Store
+
+# Assinatura e segredos (nunca versionar)
+*.jks
+*.keystore
+keystore.properties
+.env
+.env.*
+google-services.json
+
+# Jogos, BIOS e saves do usuário (nunca versionar)
+*.nds
+*.srl
+*.sav
+*.srm
+*.dsv
+*.dst
+bios*.bin
+firmware.bin
+usrcheat.dat
