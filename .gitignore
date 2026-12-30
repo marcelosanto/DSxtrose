@@ -1,33 +1,114 @@
-# Gradle / build
+# Gradle e Android Studio. Manter o wrapper, gradle.properties e app/schemas.
 .gradle/
 .kotlin/
 build/
-app/build/
+out/
 captures/
+.idea/
+*.iml
+local.properties
+.navigation/
+*.hprof
+*.apk
+*.aab
+*.apks
+*.idsig
+*.aar
+/app/release/
+/app/debug/
+/dist/
+
+# NDK, CMake e perfis de compilação
 .externalNativeBuild/
 .cxx/
+cmake-build-*/
+CMakeFiles/
+CMakeCache.txt
+compile_commands.json
+build.ninja
+.ninja_deps
+.ninja_log
+*.o
+*.obj
+*.so
+*.a
+*.profraw
+*.profdata
 
-# IDE / sistema
-*.iml
-.idea/
-local.properties
-.DS_Store
-
-# Assinatura e segredos (nunca versionar)
+# Configuração privada, chaves e credenciais
+.aws/
+.android/
+.ssh/
 *.jks
 *.keystore
+*.p12
+*.pfx
+*.pem
+*.key
 keystore.properties
+signing.properties
+key.properties
+secrets.properties
 .env
 .env.*
+!.env.example
 google-services.json
+service-account*.json
+serviceAccount*.json
+*-firebase-adminsdk-*.json
+/keystores/
+/secrets/
 
-# Jogos, BIOS e saves do usuário (nunca versionar)
-*.nds
-*.srl
+# Memória e configurações locais dos agentes
+/.codex/
+/.agents/
+/agents/
+/AGENTS.md
+/MEMORIA.md
+
+# Arquivos de execução do emulador e dumps pessoais
+/roms/
+/ROMs/
+/bios/
+/firmware/
+/saves/
+/battery/
+/cheats/
+/backups/
+*.[nN][dD][sS]
+*.[dD][sS][iI]
+*.[sS][rR][lL]
+*.[gG][bB][aA]
 *.sav
 *.srm
 *.dsv
 *.dst
-bios*.bin
-firmware.bin
+*.dss
+*.sav.*
+*.dss.*
+[bB][iI][oO][sS]*.bin
+[fF][iI][rR][mM][wW][aA][rR][eE]*.bin
+nand*.bin
 usrcheat.dat
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite
+*.sqlite3
+*.zip
+*.7z
+*.rar
+
+# Logs, temporários, editores e sistema
+*.log
+*.logcat
+*.tmp
+*.bak
+*.swp
+*~
+.DS_Store
+Thumbs.db
+.vscode/
+__pycache__/
+*.pyc
