@@ -25,3 +25,8 @@ add_subdirectory(dsperate)
 add_library(dsxtrose SHARED dsxtrose_bridge.cpp)
 target_compile_features(dsxtrose PRIVATE cxx_std_17)
 target_link_libraries(dsxtrose PRIVATE dsperate_core log android)
+
+# Alinhar segmentos ELF nas duas variantes Android com o NDK r26.
+if(ANDROID)
+    target_link_options(dsxtrose PRIVATE "-Wl,-z,max-page-size=16384" "-Wl,-z,common-page-size=16384")
+endif()
