@@ -67,7 +67,7 @@ class RomFolderScanner(
         }
 
         val existingRoms = romDao.getAllRomsOnce()
-        val existingByUri = existingRoms.associateBy { it.uri }
+        val existingByUri = existingRoms.libraryRoms().associateBy { documentKey(it.uri) }
         val discoveredUris = mutableSetOf<String>()
 
         var added = 0
@@ -76,8 +76,8 @@ class RomFolderScanner(
         val total = romDocs.size.coerceAtLeast(1)
 
         romDocs.forEachIndexed { index, doc ->
-            val uriStr = doc.uri.toString()
-            discoveredUris.add(uriStr)
+            val uriStr = documentKey(doc.uri.toString())
+            if (!discoveredUris.add(uriStr)) return@forEachIndexed
             onProgress(index + 1, total, "Indexando ${doc.name}")
 
             val existing = existingByUri[uriStr]
@@ -131,9 +131,8 @@ class RomFolderScanner(
         }
 
         // Remove stale ROMs that were synced from this same tree but deleted from disk
-        val treePrefix = treeUri.toString().substringBefore("/tree/")
         val staleUris = existingRoms
-            .filter { it.uri.startsWith(treePrefix) && it.uri !in discoveredUris && it.uri.contains("/tree/") }
+            .filter { belongsToTree(it.uri, treeUri.toString()) && documentKey(it.uri) !in discoveredUris }
             .map { it.uri }
         if (staleUris.isNotEmpty()) {
             romDao.deleteByUris(staleUris)
@@ -165,7 +164,7 @@ class RomFolderScanner(
             removedCount = staleUris.size,
             coversMatched = coversMatched,
             cheatsImported = cheatsImported,
-            totalRoms = romDao.getAllRomsOnce().size,
+            totalRoms = romDao.getAllRomsOnce().libraryRoms().size,
         )
     }
 

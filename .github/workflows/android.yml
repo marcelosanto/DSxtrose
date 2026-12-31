@@ -7,6 +7,10 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
+      play_draft:
+        description: Enviar o AAB como rascunho de teste interno no Google Play
+        type: boolean
+        default: false
       runner_image:
         description: Imagem Linux para testar a disponibilidade do runner
         type: choice
@@ -47,7 +51,7 @@ jobs:
       - name: Preparar SDK e ferramentas nativas
         run: |
           chmod +x gradlew
-          sdkmanager "platforms;android-34" "build-tools;36.0.0" "ndk;26.3.11579264" "cmake;3.22.1"
+          sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;26.3.11579264" "cmake;3.22.1"
 
       - name: Testar e compilar debug
         run: |
@@ -63,23 +67,48 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Compilar e validar APK e AAB sem assinatura
+      - name: Preparar chave de envio
         if: env.RELEASE_BUILD == 'true'
+        env:
+          STORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
-          ./gradlew --stacktrace :app:assembleRelease :app:bundleRelease
-          mkdir -p dist
-          cp app/build/outputs/apk/release/app-release-unsigned.apk dist/DSxtrose-release-unsigned.apk
-          cp app/build/outputs/bundle/release/app-release.aab dist/DSxtrose-release-unsigned.aab
-          python3 .github/scripts/check_native.py dist/*.apk dist/*.aab
-          "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 4 dist/DSxtrose-release-unsigned.apk
-          (cd dist && sha256sum *.apk *.aab > SHA256SUMS)
+          set -euo pipefail
+          if [[ -z "$STORE" || -z "$PASS" ]]; then
+            if [[ "$GITHUB_REF_TYPE" == tag || "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+              echo "::error::Configure ANDROID_KEYSTORE_BASE64 e ANDROID_KEYSTORE_PASSWORD."
+              exit 1
+            fi
+            echo "::warning::Apenas debug disponível até configurar a chave de envio."
+            exit 0
+          fi
+          umask 077
+          mkdir -p keystores/dsxtrose
+          printf '%s' "$STORE" | base64 --decode > keystores/dsxtrose/upload.p12
+          keytool -list -keystore keystores/dsxtrose/upload.p12 -storepass:env PASS -alias dsxtrose-upload >/dev/null
+          echo "SIGNED_BUILD=true" >> "$GITHUB_ENV"
+
+      - name: Compilar e conferir APK e AAB assinados
+        if: env.SIGNED_BUILD == 'true'
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          ./gradlew --no-daemon --no-configuration-cache :app:assembleRelease :app:bundleRelease
+          bash scripts/validar-release.sh
+
+      - name: Limpar chave do runner
+        if: always() && env.RELEASE_BUILD == 'true'
+        run: rm -f keystores/dsxtrose/upload.p12
 
       - name: Guardar APK e AAB release
-        if: env.RELEASE_BUILD == 'true'
+        if: env.SIGNED_BUILD == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: DSxtrose-release-unsigned-arm64
-          path: dist/
+          name: DSxtrose-release-arm64
+          path: |
+            dist/DSxtrose-release.apk
+            dist/DSxtrose-release.aab
+            dist/SHA256SUMS
           if-no-files-found: error
           retention-days: 30
 
@@ -93,3 +122,40 @@ jobs:
             app/build/test-results/testDebugUnitTest/*.xml
           retention-days: 14
           if-no-files-found: warn
+
+  play-interno:
+    needs: android
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.play_draft && github.ref_name == github.event.repository.default_branch && github.ref_type == 'branch') ||
+      (github.event_name == 'push' && github.ref_type == 'tag' && vars.PLAY_DRAFT_ON_TAG == 'true')
+    runs-on: ubuntu-24.04
+    environment: play-interno
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: dsxtrose-play-interno
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: DSxtrose-release-arm64
+          path: dist
+      - name: Conferir integridade
+        run: cd dist && sha256sum --check SHA256SUMS
+      - name: Autenticar na API do Google Play
+        uses: google-github-actions/auth@v3
+        id: play
+        with:
+          workload_identity_provider: ${{ vars.PLAY_WIF_PROVIDER }}
+          service_account: ${{ vars.PLAY_SERVICE_ACCOUNT }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/androidpublisher
+          create_credentials_file: false
+      - name: Guardar rascunho na faixa interna
+        env:
+          PLAY_TOKEN: ${{ steps.play.outputs.access_token }}
+        run: python3 .github/scripts/play_draft.py

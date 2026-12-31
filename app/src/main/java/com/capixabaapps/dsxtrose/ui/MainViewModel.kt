@@ -18,6 +18,8 @@ import kotlinx.coroutines.withContext
 import com.capixabaapps.dsxtrose.data.db.CheatEntity
 import com.capixabaapps.dsxtrose.data.db.RomEntity
 import com.capixabaapps.dsxtrose.data.db.saveKey
+import com.capixabaapps.dsxtrose.core.libraryRoms
+import kotlinx.coroutines.flow.map
 import com.capixabaapps.dsxtrose.data.db.SaveStateEntity
 import com.capixabaapps.dsxtrose.data.prefs.EmulatorSettings
 import com.capixabaapps.dsxtrose.data.prefs.ScreenFilterMode
@@ -126,7 +128,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val settings: StateFlow<EmulatorSettings> = preferences.settingsFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, EmulatorSettings())
 
-    val allRoms: StateFlow<List<RomEntity>> = repository.allRoms
+    // O gerenciador de estados precisa enxergar também as chaves SAF antigas.
+    val romRecords = repository.romRecords
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val allRoms: StateFlow<List<RomEntity>> = romRecords.map { it.libraryRoms() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val filteredRoms: StateFlow<List<RomEntity>> = combine(
@@ -582,7 +588,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun launchSaveStateByCode(state: SaveStateEntity) {
-        val matchingRom = allRoms.value.find { it.saveKey == state.saveKey }
+        val matchingRom = romRecords.value.find { it.saveKey == state.saveKey }
         if (matchingRom != null) {
             launchRom(matchingRom, loadSlot = state.slot)
         } else {

@@ -15,6 +15,10 @@ import com.capixabaapps.dsxtrose.data.db.SaveStateDao
 import com.capixabaapps.dsxtrose.data.db.SaveStateEntity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import com.capixabaapps.dsxtrose.core.documentKey
+import com.capixabaapps.dsxtrose.core.libraryRoms
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
@@ -25,9 +29,10 @@ class DsperateRepository(
     private val cheatDao: CheatDao,
     private val saveStateDao: SaveStateDao,
 ) {
+    private val importLock = Mutex()
     private val folderScanner = RomFolderScanner(context, romDao, cheatDao)
 
-    val allRoms: Flow<List<RomEntity>> = romDao.observeAllRoms()
+    val romRecords: Flow<List<RomEntity>> = romDao.observeAllRoms()
     val allCheats: Flow<List<CheatEntity>> = cheatDao.observeAllCheats()
     val allStates: Flow<List<SaveStateEntity>> = saveStateDao.observeAllStates()
     val recentStates: Flow<List<SaveStateEntity>> = saveStateDao.observeRecentStates()
@@ -51,7 +56,7 @@ class DsperateRepository(
         treeUri: Uri,
         onProgress: (current: Int, total: Int, status: String) -> Unit = { _, _, _ -> },
     ): FolderSyncSummary = withContext(Dispatchers.IO) {
-        folderScanner.syncTree(treeUri, onProgress)
+        importLock.withLock { folderScanner.syncTree(treeUri, onProgress) }
     }
 
     suspend fun importSingleRom(uri: Uri): RomEntity? = withContext(Dispatchers.IO) {
@@ -64,12 +69,10 @@ class DsperateRepository(
             lastModified = System.currentTimeMillis(),
         ) ?: return@withContext null
 
-        val existing = romDao.getRomByUri(uri.toString())
-        if (existing != null) {
-            existing
-        } else {
-            val newId = romDao.insertRom(parsed)
-            parsed.copy(id = newId)
+        importLock.withLock {
+            val key = documentKey(parsed.uri)
+            romDao.getAllRomsOnce().libraryRoms().firstOrNull { documentKey(it.uri) == key }
+                ?: parsed.copy(id = romDao.insertRom(parsed))
         }
     }
 
@@ -79,7 +82,11 @@ class DsperateRepository(
         romDao.recordPlaySession(romId, System.currentTimeMillis(), deltaSeconds)
     }
 
-    suspend fun removeRomFromLibrary(romId: Long) = romDao.deleteRomById(romId)
+    suspend fun removeRomFromLibrary(romId: Long) = importLock.withLock {
+        val key = romDao.getRomById(romId)?.let { documentKey(it.uri) } ?: return@withLock
+        val aliases = romDao.getAllRomsOnce().filter { documentKey(it.uri) == key }
+        romDao.deleteByUris(aliases.map { it.uri })
+    }
 
     suspend fun updatePerGameSettings(
         romId: Long,

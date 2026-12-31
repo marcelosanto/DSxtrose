@@ -135,7 +135,7 @@ fun LibraryScreen(
                 Spacer(Modifier.width(10.dp))
                 Column {
                     Text(
-                        text = "DSperate",
+                        text = "DSxtrose",
                         style = MaterialTheme.typography.headlineSmall.copy(
                             fontFamily = SpaceGroteskFontFamily,
                             fontWeight = FontWeight.Bold,
@@ -422,7 +422,7 @@ private fun HeroBannerCard(
         Box(modifier = Modifier.fillMaxSize()) {
             AsyncImage(
                 model = R.drawable.img_hero_handheld,
-                contentDescription = "Banner de console portátil de tela dupla DSperate",
+                contentDescription = "Banner de console portátil de tela dupla DSxtrose",
                 placeholder = previewPainter,
                 error = previewPainter,
                 contentScale = ContentScale.Crop,
@@ -603,7 +603,7 @@ private fun EmptyLibraryCard(
             )
             Spacer(Modifier.height(6.dp))
             Text(
-                text = "Selecione a pasta onde guarda seus arquivos .nds ou .zip. O DSperate lê o ícone interno do cartucho, associa capas da pasta e importa usrcheat.dat automaticamente.",
+                text = "Selecione a pasta onde guarda seus arquivos .nds ou .zip. O DSxtrose lê o ícone interno do cartucho, associa capas da pasta e importa usrcheat.dat automaticamente.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

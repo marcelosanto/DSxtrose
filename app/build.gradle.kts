@@ -7,13 +7,13 @@ plugins {
 
 android {
     namespace = "com.capixabaapps.dsxtrose"
-    compileSdk = 34
+    compileSdk = 36
     ndkVersion = "26.3.11579264"
 
     defaultConfig {
         applicationId = "com.capixabaapps.dsxtrose"
         minSdk = 26
-        targetSdk = 34
+        targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -30,6 +30,21 @@ android {
         }
     }
 
+    val uploadFile = rootProject.file("keystores/dsxtrose/upload.p12")
+    val passwordFile = rootProject.file("keystores/dsxtrose/password")
+    val uploadPassword = providers.environmentVariable("ANDROID_KEYSTORE_PASSWORD").orNull
+        ?: passwordFile.takeIf { it.isFile }?.readText()?.trimEnd()
+    val canSign = uploadFile.isFile && !uploadPassword.isNullOrBlank()
+    if (canSign) {
+        signingConfigs.create("upload") {
+            storeFile = uploadFile
+            storeType = "PKCS12"
+            storePassword = uploadPassword
+            keyAlias = "dsxtrose-upload"
+            keyPassword = uploadPassword
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
@@ -37,10 +52,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            // Sem signingConfig própria de propósito: o release sai sem
-            // assinatura (unsigned) até a keystore de publicação ser
-            // configurada fora do repositório. O debug usa a assinatura
-            // padrão do Android.
+            if (canSign) signingConfig = signingConfigs.getByName("upload")
         }
         debug {
             // Assinatura debug padrão do Android (nenhuma keystore custom).

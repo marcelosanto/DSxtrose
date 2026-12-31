@@ -41,9 +41,24 @@ Emulador de Nintendo DS para Android, da Capixaba Apps & Games.
 
 O workflow `.github/workflows/android.yml` roda os testes unitários e gera o APK debug em pushes de branches, pull requests, tags `v*` e execuções manuais. Para iniciar manualmente, use **Actions → Android CI → Run workflow**.
 
-Na branch padrão, em `main`, `master`, em tags `v*` e em execuções manuais, também gera **DSxtrose-release-unsigned-arm64**, com APK, AAB e SHA256SUMS. O CI confere a presença do core ARM64 e dos símbolos JNI. Os artefatos de debug e relatórios ficam disponíveis por 14 dias e os de release por 30 dias.
+Nas branches principais, nas tags `v*` e nas execuções manuais, o CI gera **DSxtrose-release-arm64** quando os segredos de assinatura estão configurados. O pacote contém APK, AAB e SHA256SUMS. Sem a chave, o push de branch mantém o debug e o envio de tags ou a execução manual informa o erro. O CI guarda os artefatos por 30 dias para release e 14 dias para debug. A publicação na loja é manual.
 
-Não são necessários segredos. Os pacotes release exigem assinatura antes da instalação ou do envio à loja. O workflow não publica no GitHub Releases nem na Play Store. A chave de debug pode mudar entre execuções, impedindo a atualização direta. Preserve os saves antes de desinstalar.
+### Assinatura do DSxtrose
+
+O projeto usa JDK 17, SDK 36, NDK 26.3.11579264 e CMake 3.22.1. A chave PKCS12 de envio usa o alias `dsxtrose-upload`. Guarde uma cópia protegida da pasta local `keystores/dsxtrose` fora do checkout antes de limpar ou mover o projeto. Não envie seu conteúdo para o Git.
+
+Para compilar localmente com `upload.p12` e `password` nessa pasta, execute:
+
+```bash
+./gradlew --no-configuration-cache :app:testDebugUnitTest :app:assembleRelease :app:bundleRelease
+bash scripts/validar-release.sh
+```
+
+Use `dist/DSxtrose-release.aab` na Play Console e `dist/DSxtrose-release.apk` para instalação direta. Confira se a assinatura instalada permite atualizar sem perder os dados. A chave de envio pode diferir da chave de distribuição do Google Play.
+
+Para configurar o GitHub Actions uma vez, autentique o GitHub CLI e execute `bash scripts/configurar-segredos.sh`. Ele configura `ANDROID_KEYSTORE_BASE64` e `ANDROID_KEYSTORE_PASSWORD` no repositório marcelosanto/DSxtrose. A senha da chave e do arquivo é a mesma. O validador confere o certificado esperado em ambos os pacotes.
+
+Textos de divulgação em [DESCRICOES.md](DESCRICOES.md).
 
 ## Uso
 
@@ -91,3 +106,14 @@ e não distribui jogos, BIOS nem firmware proprietários.
 O DSxtrose é software livre, distribuído sob a
 [GNU General Public License v3.0](LICENSE) (GPLv3), por incorporar o
 core DSperate. Veja o arquivo `LICENSE` para o texto completo.
+
+### Enviar do GitHub para o Google Play
+
+Use o ambiente `play-interno` do GitHub e restrinja o acesso à branch padrão e às tags de confiança. No Google Cloud, ative a Google Play Android Developer API, crie uma conta de serviço e configure [Workload Identity Federation para o GitHub](https://github.com/google-github-actions/auth#workload-identity-federation-through-a-service-account). Restrinja o provedor ao repositório `marcelosanto/DSxtrose` e ao ambiente `play-interno`. Conceda à identidade federada a função Workload Identity User somente nessa conta. Na Play Console, dê à conta de serviço acesso apenas ao DSxtrose para visualizar o app e gerenciar versões de teste.
+
+Em Settings → Environments → play-interno, adicione as variáveis `PLAY_WIF_PROVIDER` (identificador completo do provedor) e `PLAY_SERVICE_ACCOUNT` (e-mail da conta). Não é necessário guardar uma chave JSON do Google no GitHub.
+
+1. Resolva a versão interna anterior na Play Console e incremente `versionCode` em `app/build.gradle.kts`. A versão 0.1.0 usa o código 1.
+2. Envie a alteração à branch padrão. Em Actions → Android CI → Run workflow, marque a opção de enviar o rascunho de teste interno.
+3. Para automatizar também nas tags `v*`, configure a variável **do repositório** `PLAY_DRAFT_ON_TAG=true`. Escolha um único envio por código de versão.
+4. Confira a versão na Play Console, acrescente as notas e selecione os testadores. O workflow não inicia distribuição nem publica em produção.

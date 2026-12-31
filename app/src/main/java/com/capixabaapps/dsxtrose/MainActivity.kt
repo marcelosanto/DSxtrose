@@ -332,7 +332,7 @@ private fun DsperateAppRoot(viewModel: MainViewModel) {
 
                         MainTab.MANAGER -> {
                             ManagerScreen(
-                                roms = allRoms,
+                                roms = viewModel.romRecords.collectAsStateWithLifecycle().value,
                                 allCheats = allCheats,
                                 allStates = allSaveStates,
                                 settings = settings,
