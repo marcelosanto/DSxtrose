@@ -76,6 +76,7 @@ fun SettingsScreen(
     onFilterChange: (ScreenFilterMode) -> Unit,
     onShowFpsChange: (Boolean) -> Unit,
     onFastForwardChange: (Int) -> Unit,
+    onLightModeChange: (Boolean) -> Unit,
     onCoreOptionsChange: (jit: Boolean, frameSkip: Int) -> Unit,
     onAudioChange: (enabled: Boolean, volume: Float) -> Unit,
     onLaunchBootDiagnostics: () -> Unit,
@@ -149,6 +150,14 @@ fun SettingsScreen(
                             checked = settings.jitEnabled,
                             onCheckedChange = { onCoreOptionsChange(it, settings.frameSkip) },
                         )
+                    }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Modo leve", style = MaterialTheme.typography.titleSmall)
+                            Text("Usa pixels nítidos e exibe cerca de 30 FPS sem reduzir a velocidade do jogo.",
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                        Switch(checked = settings.lightMode, onCheckedChange = onLightModeChange)
                     }
                     Spacer(Modifier.height(6.dp))
                     Text(

@@ -38,6 +38,16 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Definir versão pela tag
+        if: github.ref_type == 'tag'
+        run: python3 .github/scripts/tag_version.py
+
+      - name: Validar automação de entrega e conversão de pixels
+        run: |
+          python3 -m unittest discover -s .github/scripts -p 'test_*.py'
+          c++ -std=c++17 -O2 app/src/test/cpp/display_test.cpp -o "$RUNNER_TEMP/display-test"
+          "$RUNNER_TEMP/display-test"
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -123,11 +133,41 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
+  github-release:
+    needs: android
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: DSxtrose-release-arm64
+          path: dist
+      - name: Publicar APK, AAB e hashes na tag existente
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum --check SHA256SUMS
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            mkdir previous
+            gh release download "$GITHUB_REF_NAME" -D previous
+            (cd previous && sha256sum --check SHA256SUMS)
+            cmp SHA256SUMS previous/SHA256SUMS
+            echo "Release já publicada com os mesmos arquivos."
+          else
+            gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes \
+              --title "DSxtrose $GITHUB_REF_NAME" DSxtrose-release.apk DSxtrose-release.aab SHA256SUMS
+          fi
+
   play-interno:
     needs: android
     if: >-
       (github.event_name == 'workflow_dispatch' && inputs.play_draft && github.ref_name == github.event.repository.default_branch && github.ref_type == 'branch') ||
-      (github.event_name == 'push' && github.ref_type == 'tag' && vars.PLAY_DRAFT_ON_TAG == 'true')
+      (github.event_name == 'push' && github.ref_type == 'tag')
     runs-on: ubuntu-24.04
     environment: play-interno
     permissions:
@@ -146,6 +186,15 @@ jobs:
           path: dist
       - name: Conferir integridade
         run: cd dist && sha256sum --check SHA256SUMS
+      - name: Verificar acesso ao Google
+        env:
+          WIF: ${{ vars.PLAY_WIF_PROVIDER }}
+          ACCOUNT: ${{ vars.PLAY_SERVICE_ACCOUNT }}
+        run: |
+          if [[ -z "$WIF" || -z "$ACCOUNT" ]]; then
+            echo "::error::Configure PLAY_WIF_PROVIDER e PLAY_SERVICE_ACCOUNT no ambiente play-interno."
+            exit 1
+          fi
       - name: Autenticar na API do Google Play
         uses: google-github-actions/auth@v3
         id: play

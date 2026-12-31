@@ -23,3 +23,22 @@ internal fun effectiveSkip(global: Int, game: Int): Int = when (game) {
     in 0..3 -> game
     else -> global.coerceIn(-1, 3)
 }
+
+internal enum class VisibleScreens { BOTH, TOP, BOTTOM }
+
+internal fun visibleScreens(single: Boolean, swapped: Boolean) = when {
+    !single -> VisibleScreens.BOTH
+    swapped -> VisibleScreens.BOTTOM
+    else -> VisibleScreens.TOP
+}
+
+// Limita só as cópias para a interface. Não altera os ciclos, a entrada ou o áudio.
+internal class PresentationGate(private val light: Boolean) {
+    private var last: Long? = null
+    fun accept(now: Long): Boolean {
+        val previous = last
+        if (light && previous != null && now - previous < 30_000_000L) return false
+        last = now
+        return true
+    }
+}

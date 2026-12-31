@@ -1,0 +1,1 @@
+Novo modo leve para reduzir o trabalho de exibição em celulares com menos recursos. A tela única agora atualiza apenas o LCD visível durante o jogo. Corrigimos a ordem das cores e a duplicação de jogos importados pelo arquivo e pela pasta.

@@ -14,8 +14,17 @@ android {
         applicationId = "com.capixabaapps.dsxtrose"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = providers.environmentVariable("DSXTROSE_CODE").orNull?.toInt() ?: 2
+        versionName = providers.environmentVariable("DSXTROSE_VERSION").orNull ?: "0.1.1"
+        externalNativeBuild {
+            cmake {
+                val opt = providers.gradleProperty("dsxtrose.opt").orElse("3").get()
+                val thin = providers.gradleProperty("dsxtrose.thinLto").orElse("ON").get()
+                val profile = providers.gradleProperty("dsxtrose.profile").orNull
+                arguments += listOf("-DDSXTROSE_OPT=$opt", "-DDSXTROSE_THINLTO=$thin",
+                    "-DDSXTROSE_PROFILE=" + (profile?.let { rootProject.file(it).absolutePath } ?: ""))
+            }
+        }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // O core nativo (DSperate) é compilado só para arm64-v8a.
         ndk {

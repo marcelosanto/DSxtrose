@@ -52,5 +52,12 @@ internal class LatestFrame<T : Any>(factory: () -> T) {
         pending = frame
     }
     @Synchronized fun take(): T? = pending.also { pending = null }
+    // A interface troca a posse sob o mesmo lock, sem deixar o produtor sem buffer.
+    @Synchronized fun exchange(displayed: T): T? {
+        val next = pending ?: return null
+        pending = null
+        free.addLast(displayed)
+        return next
+    }
     @Synchronized fun recycle(frame: T) { free.addLast(frame) }
 }

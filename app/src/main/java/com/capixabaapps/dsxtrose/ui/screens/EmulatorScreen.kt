@@ -120,6 +120,9 @@ import com.capixabaapps.dsxtrose.ui.theme.CyanPrimary
 import com.capixabaapps.dsxtrose.ui.theme.EmeraldAccent
 import com.capixabaapps.dsxtrose.ui.theme.JetBrainsMonoFontFamily
 import androidx.compose.runtime.rememberUpdatedState
+import com.capixabaapps.dsxtrose.core.PresentationGate
+import com.capixabaapps.dsxtrose.core.visibleScreens
+import com.capixabaapps.dsxtrose.core.VisibleScreens
 import com.capixabaapps.dsxtrose.core.FrameClock
 import com.capixabaapps.dsxtrose.core.FramePolicy
 import com.capixabaapps.dsxtrose.core.SessionQueue
@@ -187,20 +190,8 @@ fun EmulatorScreen(
     }
     var swapScreens by remember(settings.swapScreens) { mutableStateOf(settings.swapScreens) }
 
-    val topBitmap = remember(session) {
-        Bitmap.createBitmap(
-            DsperateNativeEngine.SCREEN_WIDTH,
-            DsperateNativeEngine.SCREEN_HEIGHT,
-            Bitmap.Config.ARGB_8888,
-        )
-    }
-    val bottomBitmap = remember(session) {
-        Bitmap.createBitmap(
-            DsperateNativeEngine.SCREEN_WIDTH,
-            DsperateNativeEngine.SCREEN_HEIGHT,
-            Bitmap.Config.ARGB_8888,
-        )
-    }
+    val visible = visibleScreens(currentLayout == ScreenLayoutMode.SINGLE_MAIN, swapScreens)
+    val filter = if (settings.lightMode) ScreenFilterMode.PIXEL_SHARP else settings.screenFilter
 
     fun showToast(msg: String) {
         statusBanner = msg
@@ -212,24 +203,25 @@ fun EmulatorScreen(
 
     val notifications = remember(session) { Channel<Unit>(Channel.CONFLATED) }
     fun presentLatest() {
-        if (coreEngine.publishScreens(topBitmap, bottomBitmap)) frameTick.longValue++
+        if (coreEngine.publishScreens()) frameTick.longValue++
     }
     LaunchedEffect(queue) {
         for (signal in notifications) {
             androidx.compose.runtime.withFrameNanos { presentLatest() }
         }
     }
-    fun publishFrame() {
-        coreEngine.captureScreens()
+    fun publishFrame(mask: VisibleScreens = VisibleScreens.BOTH) {
+        coreEngine.captureScreens(mask)
         notifications.trySend(Unit)
     }
 
     suspend fun save(slot: Int, auto: Boolean, layout: String) {
         val bytes = coreEngine.serializeState()
+        coreEngine.captureScreens() // A miniatura sempre inclui os dois LCDs.
         // Sem outro produtor durante o save. Drena o último quadro antes da miniatura.
         withContext(Dispatchers.Main.immediate) { presentLatest() }
         val (file, thumb) = SaveStateFiles.writeState(
-            context, saveKey, slot, bytes, topBitmap, bottomBitmap,
+            context, saveKey, slot, bytes, coreEngine.topBitmap, coreEngine.bottomBitmap,
         )
         repository.saveStateMetadata(
             SaveStateEntity(
@@ -357,6 +349,12 @@ fun EmulatorScreen(
     LaunchedEffect(queue, ready, settings.audioEnabled, settings.audioVolume) {
         if (ready) queue.post { coreEngine.configureAudio(settings.audioEnabled, settings.audioVolume) }
     }
+    LaunchedEffect(queue, ready, visible) {
+        if (ready) queue.post {
+            coreEngine.setTouch(false, 0, 0)
+            publishFrame(visible)
+        }
+    }
     val skipSetting = effectiveSkip(settings.frameSkip, rom.frameSkip)
     val running = ready && foreground && !isPaused && !leaving
     LaunchedEffect(queue, ready, isPaused) {
@@ -371,7 +369,7 @@ fun EmulatorScreen(
         }
     }
 
-    LaunchedEffect(queue, running, fastForward, settings.fastForwardMultiplier, skipSetting) {
+    LaunchedEffect(queue, running, fastForward, settings.fastForwardMultiplier, skipSetting, settings.lightMode, visible) {
         if (!running) return@LaunchedEffect
         skipFailedAutoSave = false
         withContext(Dispatchers.Default) {
@@ -379,6 +377,7 @@ fun EmulatorScreen(
             var last = System.nanoTime()
             val clock = FrameClock(last)
             val steps = if (fastForward) settings.fastForwardMultiplier.coerceIn(1, 4) else 1
+            val gate = PresentationGate(settings.lightMode)
             val policy = FramePolicy(skipSetting, steps)
             val profile = coreEngine.profile
             if (profile) queue.submit { coreEngine.beginProfile() }.await()
@@ -396,7 +395,7 @@ fun EmulatorScreen(
                         val skip = policy.next(index, clock.late)
                         if (coreEngine.runFrame(skip, steps > 1)) updated = true
                     }
-                    if (updated) publishFrame()
+                    if (updated && gate.accept(System.nanoTime())) publishFrame(visible)
                 }.await()
                 frames += steps
                 val now = System.nanoTime()
@@ -450,8 +449,14 @@ fun EmulatorScreen(
             currentLayout
         }
 
-        val topDisplayBitmap = if (swapScreens) bottomBitmap else topBitmap
-        val bottomDisplayBitmap = if (swapScreens) topBitmap else bottomBitmap
+        val topDisplayBitmap = remember(coreEngine, swapScreens) {
+            val swapped = swapScreens
+            { coreEngine.bitmapForDraw(swapped) }
+        }
+        val bottomDisplayBitmap = remember(coreEngine, swapScreens) {
+            val swapped = swapScreens
+            { coreEngine.bitmapForDraw(!swapped) }
+        }
 
         if (isLandscape) {
             // Landscape Dual-Screen Handheld Mode
@@ -483,7 +488,7 @@ fun EmulatorScreen(
                         topBitmap = topDisplayBitmap,
                         bottomBitmap = bottomDisplayBitmap,
                         frameTick = frameTick,
-                        filterMode = settings.screenFilter,
+                        filterMode = filter,
                         isTouchScreenOnBottom = !swapScreens,
                         onTouch = { down, x, y -> queue.post { coreEngine.setTouch(down, x, y) } },
                         modifier = Modifier
@@ -547,7 +552,7 @@ fun EmulatorScreen(
                     topBitmap = topDisplayBitmap,
                     bottomBitmap = bottomDisplayBitmap,
                     frameTick = frameTick,
-                    filterMode = settings.screenFilter,
+                    filterMode = filter,
                     isTouchScreenOnBottom = !swapScreens,
                     onTouch = { down, x, y -> queue.post { coreEngine.setTouch(down, x, y) } },
                     modifier = Modifier
@@ -799,8 +804,8 @@ private fun EmulatorTopStrip(
 @Composable
 private fun DualScreenViewport(
     layout: ScreenLayoutMode,
-    topBitmap: Bitmap,
-    bottomBitmap: Bitmap,
+    topBitmap: () -> Bitmap?,
+    bottomBitmap: () -> Bitmap?,
     frameTick: LongState,
     filterMode: ScreenFilterMode,
     isTouchScreenOnBottom: Boolean,
@@ -930,7 +935,7 @@ private fun DualScreenViewport(
                     bitmap = topBitmap,
                     frameTick = frameTick,
                     filterMode = filterMode,
-                    isInteractiveTouch = true,
+                    isInteractiveTouch = !isTouchScreenOnBottom,
                     onTouch = onTouch,
                     modifier = Modifier
                         .fillMaxSize()
@@ -943,7 +948,7 @@ private fun DualScreenViewport(
 
 @Composable
 private fun DsScreenCanvas(
-    bitmap: Bitmap,
+    bitmap: () -> Bitmap?,
     frameTick: LongState,
     filterMode: ScreenFilterMode,
     isInteractiveTouch: Boolean,
@@ -1016,7 +1021,7 @@ private fun DsScreenCanvas(
                     frameTick.longValue
                     drawIntoCanvas { canvas ->
                         val native = canvas.nativeCanvas
-                        native.drawBitmap(bitmap, null, dest, paint)
+                        bitmap()?.let { native.drawBitmap(it, null, dest, paint) }
                         if (lines != null && linePaint != null) native.drawLines(lines, linePaint)
                     }
                 }

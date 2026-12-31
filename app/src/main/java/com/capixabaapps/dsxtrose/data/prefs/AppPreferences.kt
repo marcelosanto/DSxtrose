@@ -66,6 +66,7 @@ data class EmulatorSettings(
     val fastForwardMultiplier: Int = 2,
     val jitEnabled: Boolean = true,
     val frameSkip: Int = -1,
+    val lightMode: Boolean = false,
     val masterCheatsEnabled: Boolean = true,
     val customSkinPath: String? = null,
     val customSkinName: String? = null,
@@ -134,6 +135,7 @@ class AppPreferences(private val context: Context) {
         val SHOW_FPS = booleanPreferencesKey("show_fps")
         val FAST_FORWARD_MULT = intPreferencesKey("fast_forward_mult")
         val JIT_ENABLED = booleanPreferencesKey("jit_enabled")
+        val LIGHT_MODE = booleanPreferencesKey("light_mode")
         val FRAME_SKIP = intPreferencesKey("frame_skip")
         val MASTER_CHEATS_ENABLED = booleanPreferencesKey("master_cheats_enabled")
         val CUSTOM_SKIN_PATH = stringPreferencesKey("custom_skin_path")
@@ -177,6 +179,7 @@ class AppPreferences(private val context: Context) {
             showFps = prefs[Keys.SHOW_FPS] ?: true,
             fastForwardMultiplier = prefs[Keys.FAST_FORWARD_MULT] ?: 2,
             jitEnabled = prefs[Keys.JIT_ENABLED] ?: true,
+            lightMode = prefs[Keys.LIGHT_MODE] ?: false,
             frameSkip = prefs[Keys.FRAME_SKIP] ?: -1,
             masterCheatsEnabled = prefs[Keys.MASTER_CHEATS_ENABLED] ?: true,
             customSkinPath = prefs[Keys.CUSTOM_SKIN_PATH],
@@ -279,6 +282,8 @@ class AppPreferences(private val context: Context) {
     suspend fun setFastForwardMultiplier(mult: Int) {
         context.dataStore.edit { it[Keys.FAST_FORWARD_MULT] = mult.coerceIn(2, 4) }
     }
+
+    suspend fun setLightMode(on: Boolean) { context.dataStore.edit { it[Keys.LIGHT_MODE] = on } }
 
     suspend fun setCoreOptions(jitEnabled: Boolean, frameSkip: Int) {
         context.dataStore.edit {

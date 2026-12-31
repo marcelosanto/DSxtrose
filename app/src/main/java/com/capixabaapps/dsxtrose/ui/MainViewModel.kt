@@ -557,6 +557,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun saveAudio(enabled: Boolean, volume: Float) = viewModelScope.launch { preferences.setAudio(enabled, volume) }
     fun saveShowFps(show: Boolean) = viewModelScope.launch { preferences.setShowFps(show) }
     fun saveFastForward(mult: Int) = viewModelScope.launch { preferences.setFastForwardMultiplier(mult) }
+    fun setLightMode(on: Boolean) = viewModelScope.launch { preferences.setLightMode(on) }
     fun saveCoreOptions(jit: Boolean, frameSkip: Int) = viewModelScope.launch { preferences.setCoreOptions(jit, frameSkip) }
     fun saveMasterCheats(enabled: Boolean) = viewModelScope.launch { preferences.setMasterCheatsEnabled(enabled) }
     fun saveAutoSyncOnLaunch(enabled: Boolean) = viewModelScope.launch { preferences.setAutoSyncOnLaunch(enabled) }

@@ -1,6 +1,6 @@
 package com.capixabaapps.dsxtrose.core
 
-import java.nio.ByteBuffer
+import android.graphics.Bitmap
 
 /**
  * Ponte JNI para o core DSperate real (libdsxtrose.so, GPLv3).
@@ -22,7 +22,8 @@ object NativeDsperate {
     external fun nativeSetInput(handle: Long, buttons: Int, touchDown: Boolean, touchX: Int, touchY: Int)
     /** -1 pede um salto isolado, 0 desenha, 1..3 pulam blocos. Retorna se houve desenho. */
     external fun nativeRunFrame(handle: Long, frameSkip: Int): Boolean
-    external fun nativeCopyFramebuffer(handle: Long, screen: Int, directBuffer: ByteBuffer): Boolean
+    external fun nativeDrawScreens(handle: Long, top: Bitmap?, bottom: Bitmap?): Boolean
+    external fun nativeCounters(handle: Long, counters: LongArray)
 
     /** Copia frames s16 estéreo intercalados; retorna quantos frames vieram. Array vazio drena sem copiar. */
     external fun nativeTakeAudio(handle: Long, out: ShortArray): Int

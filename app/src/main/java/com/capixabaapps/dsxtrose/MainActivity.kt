@@ -378,6 +378,7 @@ private fun DsperateAppRoot(viewModel: MainViewModel) {
                                 onFilterChange = viewModel::saveScreenFilter,
                                 onShowFpsChange = viewModel::saveShowFps,
                                 onFastForwardChange = viewModel::saveFastForward,
+                                onLightModeChange = viewModel::setLightMode,
                                 onCoreOptionsChange = viewModel::saveCoreOptions,
                                 onAudioChange = viewModel::saveAudio,
                                 onLaunchBootDiagnostics = viewModel::launchBootDiagnostics,

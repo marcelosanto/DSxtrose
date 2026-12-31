@@ -14,8 +14,6 @@ import com.capixabaapps.dsxtrose.data.db.RomEntity
 import java.io.File
 import java.io.FileInputStream
 import com.capixabaapps.dsxtrose.data.db.saveKey
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.util.zip.ZipInputStream
 
 /** Bits de botão do DS, na ordem de ds::io::Io::Button do core. */
@@ -70,12 +68,16 @@ class DsperateNativeEngine(private val context: Context) {
         private set
 
     private class Screens {
-        private fun buffer() = ByteBuffer.allocateDirect(SCREEN_WIDTH * SCREEN_HEIGHT * 4)
-            .order(ByteOrder.nativeOrder())
-        val top = buffer()
-        val bottom = buffer()
+        val top = Bitmap.createBitmap(SCREEN_WIDTH, SCREEN_HEIGHT, Bitmap.Config.ARGB_8888)
+        val bottom = Bitmap.createBitmap(SCREEN_WIDTH, SCREEN_HEIGHT, Bitmap.Config.ARGB_8888)
+        var visible = VisibleScreens.BOTH
     }
     private val screens = LatestFrame { Screens() }
+    private var displayed = screens.acquire()
+    val topBitmap get() = displayed.top
+    val bottomBitmap get() = displayed.bottom
+    private val counters = LongArray(6)
+    private val previous = LongArray(6)
     private var output: AudioOutput? = null
     private var enabled = false
     private var muted = true
@@ -94,17 +96,23 @@ class DsperateNativeEngine(private val context: Context) {
         copyNs = 0
         presentationNs.set(0)
         NativeDsperate.nativeReadCoreTime(handle)
+        NativeDsperate.nativeCounters(handle, previous)
     }
 
     fun metrics(frames: Int, published: Int): String {
         val coreNs = NativeDsperate.nativeReadCoreTime(handle)
-        val info = "coreUs=${coreNs / frames / 1000} bridgeUs=${(runNs - coreNs) / frames / 1000} " +
+        NativeDsperate.nativeCounters(handle, counters)
+        fun delta(i: Int) = (counters[i] - previous[i]).coerceAtLeast(0)
+        val info = "idleChecks=${delta(0)} idleHits=${delta(1)} jitBlocks=${delta(2)} " +
+            "jitFallback=${delta(3)} jitInvalidated=${delta(4)} arm7Wait=${delta(5)} " +
+            "coreUs=${coreNs / frames / 1000} bridgeUs=${(runNs - coreNs) / frames / 1000} " +
             "audioUs=${audioNs / frames / 1000} " +
             "copyJniUsPerFrame=${copyNs / frames / 1000} presentUs=${presentationNs.getAndSet(0) / maxOf(1, published) / 1000} " +
             (output?.stats() ?: "audio=off")
         runNs = 0
         audioNs = 0
         copyNs = 0
+        counters.copyInto(previous)
         return info
     }
 
@@ -261,13 +269,17 @@ class DsperateNativeEngine(private val context: Context) {
         return drawn
     }
 
-    fun captureScreens() {
+    internal fun captureScreens(visible: VisibleScreens = VisibleScreens.BOTH) {
         check(active)
         val pair = screens.acquire()
         val start = if (profile) System.nanoTime() else 0L
         try {
-            check(NativeDsperate.nativeCopyFramebuffer(handle, 0, pair.top))
-            check(NativeDsperate.nativeCopyFramebuffer(handle, 1, pair.bottom))
+            pair.visible = visible
+            check(NativeDsperate.nativeDrawScreens(
+                handle,
+                if (visible == VisibleScreens.BOTTOM) null else pair.top,
+                if (visible == VisibleScreens.TOP) null else pair.bottom,
+            ))
         } catch (error: Throwable) {
             screens.recycle(pair)
             throw error
@@ -276,22 +288,22 @@ class DsperateNativeEngine(private val context: Context) {
         screens.publish(pair)
     }
 
-    fun publishScreens(top: Bitmap, bottom: Bitmap): Boolean {
-        val pair = screens.take() ?: return false
+    // A UI lê displayed apenas no draw. A fila para durante a geração da miniatura.
+    fun publishScreens(): Boolean {
         val start = if (profile) System.nanoTime() else 0L
-        try {
-            pair.top.rewind()
-            pair.bottom.rewind()
-            top.copyPixelsFromBuffer(pair.top)
-            bottom.copyPixelsFromBuffer(pair.bottom)
-            if (profile) {
-                presentationNs.addAndGet(System.nanoTime() - start)
-                publications.incrementAndGet()
-            }
-            return true
-        } finally {
-            screens.recycle(pair)
+        displayed = screens.exchange(displayed) ?: return false
+        if (profile) {
+            presentationNs.addAndGet(System.nanoTime() - start)
+            publications.incrementAndGet()
         }
+        return true
+    }
+
+    fun bitmapForDraw(bottom: Boolean): Bitmap? = when {
+        bottom && displayed.visible == VisibleScreens.TOP -> null
+        !bottom && displayed.visible == VisibleScreens.BOTTOM -> null
+        bottom -> displayed.bottom
+        else -> displayed.top
     }
 
     fun serializeState(): ByteArray {

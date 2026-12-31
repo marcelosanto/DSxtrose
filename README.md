@@ -2,7 +2,7 @@
 
 Emulador de Nintendo DS para Android, da Capixaba Apps & Games.
 
-> **Estado atual (0.1.0):** o core **DSperate** real já está integrado
+> **Versão em desenvolvimento (0.1.1):** o core **DSperate** real já está integrado
 > (JIT AArch64, FreeBIOS embutida — nenhum dump de BIOS é necessário).
 > É a primeira versão jogável: vídeo nas duas telas, touch/stylus,
 > áudio, savestates, battery save e cheats Action Replay. Ainda é uma
@@ -41,7 +41,7 @@ Emulador de Nintendo DS para Android, da Capixaba Apps & Games.
 
 O workflow `.github/workflows/android.yml` roda os testes unitários e gera o APK debug em pushes de branches, pull requests, tags `v*` e execuções manuais. Para iniciar manualmente, use **Actions → Android CI → Run workflow**.
 
-Nas branches principais, nas tags `v*` e nas execuções manuais, o CI gera **DSxtrose-release-arm64** quando os segredos de assinatura estão configurados. O pacote contém APK, AAB e SHA256SUMS. Sem a chave, o push de branch mantém o debug e o envio de tags ou a execução manual informa o erro. O CI guarda os artefatos por 30 dias para release e 14 dias para debug. A publicação na loja é manual.
+Nas branches principais, nas tags `v*` e nas execuções manuais, o CI gera **DSxtrose-release-arm64** quando os segredos de assinatura estão configurados. O pacote contém APK, AAB e SHA256SUMS. Sem a chave, o push de branch mantém o debug e o envio de tags ou a execução manual informa o erro. O CI guarda os artefatos por 30 dias para release e 14 dias para debug. Nas tags estáveis, dois jobs independentes publicam os arquivos no GitHub Releases e enviam o AAB para um rascunho interno da Play Console.
 
 ### Assinatura do DSxtrose
 
@@ -71,6 +71,19 @@ Textos de divulgação em [DESCRICOES.md](DESCRICOES.md).
   da inicialização. O gerenciador de BIOS é opcional.
 
 ## Desempenho
+
+**Modo leve** reduz a frequência de apresentação para aproximadamente 30 quadros por segundo em jogos que rodam a 60 FPS e usa o filtro Pixel Nítido. Desativá-lo restaura o filtro escolhido. O indicador de FPS do app conta quadros emulados. A tela única copia apenas o LCD exibido e aceita a caneta quando o LCD inferior está visível. Miniaturas de estados continuam incluindo os dois LCDs.
+
+O JNI grava diretamente nos bitmaps Android de um conjunto de três pares. A interface recebe o par mais recente a cada sincronização de tela. O log inclui consultas e acertos no detector de laços ociosos (`idleChecks`, `idleHits`), blocos traduzidos e invalidados (`jitBlocks`, `jitInvalidated`), instruções que recorreram ao interpretador (`jitFallback`) e acelerações da espera da BIOS ARM7 (`arm7Wait`). Esses valores são diferenças por janela de medição.
+
+Para comparar builds use a mesma cena, temperatura e configuração. O padrão de release é O3 com ThinLTO. Para variar um fator de cada vez, use `-Pdsxtrose.thinLto=OFF` e depois acrescente `-Pdsxtrose.opt=2`. Use o mesmo APK de referência para controlar o efeito do modo leve.
+
+Treino opcional em Linux com Android ARM64 conectado por ADB, JIT autorizado no aparelho e ROMs próprias. O script transfere um arquivo por vez para uma pasta temporária no aparelho e remove essa pasta ao sair. O treinador roda fora do app com entrada fixa por 3.600 quadros por ROM. O perfil LLVM fica em `build/pgo` e só entra no build que indicar seu caminho. Refaça o treino para cada revisão do core e NDK.
+
+```bash
+bash scripts/treinar-pgo.sh /caminho/jogo1.nds /caminho/jogo2.nds
+./gradlew :app:assembleRelease -Pdsxtrose.profile=build/pgo/core.profdata
+```
 
 O JIT precisa estar permitido nas configurações gerais e no jogo. Reabra o jogo para aplicar a mudança. O menu de pausa indica se o DSperate conseguiu ativá-lo ou se usou o interpretador.
 
@@ -107,13 +120,34 @@ O DSxtrose é software livre, distribuído sob a
 [GNU General Public License v3.0](LICENSE) (GPLv3), por incorporar o
 core DSperate. Veja o arquivo `LICENSE` para o texto completo.
 
-### Enviar do GitHub para o Google Play
+## Entrega por tag
 
-Use o ambiente `play-interno` do GitHub e restrinja o acesso à branch padrão e às tags de confiança. No Google Cloud, ative a Google Play Android Developer API, crie uma conta de serviço e configure [Workload Identity Federation para o GitHub](https://github.com/google-github-actions/auth#workload-identity-federation-through-a-service-account). Restrinja o provedor ao repositório `marcelosanto/DSxtrose` e ao ambiente `play-interno`. Conceda à identidade federada a função Workload Identity User somente nessa conta. Na Play Console, dê à conta de serviço acesso apenas ao DSxtrose para visualizar o app e gerenciar versões de teste.
+### Configuração inicial
 
-Em Settings → Environments → play-interno, adicione as variáveis `PLAY_WIF_PROVIDER` (identificador completo do provedor) e `PLAY_SERVICE_ACCOUNT` (e-mail da conta). Não é necessário guardar uma chave JSON do Google no GitHub.
+Autentique o GitHub CLI e a CLI do Google Cloud com acesso administrativo aos recursos necessários. Use o projeto Google Cloud da Capixaba. Revise os scripts antes de executá-los.
 
-1. Resolva a versão interna anterior na Play Console e incremente `versionCode` em `app/build.gradle.kts`. A versão 0.1.0 usa o código 1.
-2. Envie a alteração à branch padrão. Em Actions → Android CI → Run workflow, marque a opção de enviar o rascunho de teste interno.
-3. Para automatizar também nas tags `v*`, configure a variável **do repositório** `PLAY_DRAFT_ON_TAG=true`. Escolha um único envio por código de versão.
-4. Confira a versão na Play Console, acrescente as notas e selecione os testadores. O workflow não inicia distribuição nem publica em produção.
+```bash
+gh auth login
+gcloud auth login
+bash scripts/configurar-segredos.sh
+bash scripts/configurar-play.sh ID_DO_PROJETO_GOOGLE_CLOUD
+```
+
+O primeiro script usa a chave local e interrompe se os segredos já existirem. O segundo habilita as APIs, cria uma conta de serviço dedicada e configura [Workload Identity Federation](https://github.com/google-github-actions/auth#workload-identity-federation-through-a-service-account) com o GitHub. Salva `PLAY_WIF_PROVIDER` e `PLAY_SERVICE_ACCOUNT` no ambiente `play-interno`. Não é necessário armazenar chave JSON da conta de serviço no GitHub.
+
+Na Play Console, conceda à conta indicada acesso somente ao DSxtrose para visualizar o app e gerenciar versões de teste. Restrinja o ambiente e a criação de tags no GitHub aos responsáveis pela distribuição. As permissões de produção ficam fora deste fluxo.
+
+### Criar a próxima versão
+
+Atualize `.github/play/pt-BR.txt` com as novidades, faça commit e envie a branch. Marque o commit validado pelo CI com uma tag estável crescente. Exemplo para a primeira atualização:
+
+```bash
+git tag -a v0.1.1 -m "DSxtrose 0.1.1"
+git push origin v0.1.1
+```
+
+O workflow aceita `vMAJOR.MINOR.PATCH`, com até três dígitos em MINOR e PATCH. Calcula o código como `major × 1000000 + minor × 1000 + patch − 999`. Assim, v0.1.1 usa código 2 e v0.1.2 usa 3. Não reutilize tags ou códigos para binários diferentes.
+
+- **GitHub Releases** recebe APK, AAB e SHA256SUMS após testes e validação da assinatura, JNI e alinhamento. Um release existente com hashes diferentes gera erro.
+- **Play Console** recebe o AAB em teste interno como rascunho, com notas em português. A versão nova atualiza o rascunho anterior da faixa, inclusive o 0.1.0. O fluxo preserva versões concluídas e interrompe diante de um lançamento em andamento, suspenso ou com vários pacotes pendentes. Não inicia distribuição.
+- **Falha de acesso ao Play** não bloqueia o GitHub Release. Após corrigir permissões, reexecute apenas os jobs com falha para reutilizar o mesmo artefato. A opção manual na branch padrão usa a versão local do Gradle.

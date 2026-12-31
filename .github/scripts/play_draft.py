@@ -30,14 +30,36 @@ def upload(data):
     edit = ROOT + "/" + api("POST", ROOT, {})["id"]
     track = edit + "/tracks/internal"
     current = api("GET", track).get("releases", [])
-    if any(item.get("status") != "completed" for item in current):
-        raise RuntimeError("Há uma versão interna pendente. Resolva-a na Play Console antes de enviar outra.")
-    bundle = api("POST", "/upload" + edit + "/bundles?uploadType=media", data)
-    if bundle["sha256"].lower() != hashlib.sha256(data).hexdigest():
+    # Preserva os testes já distribuídos. Somente o rascunho pode ser atualizado.
+    if any(r.get("status") not in ("completed", "draft") for r in current):
+        raise RuntimeError("Há um lançamento em andamento ou suspenso na faixa interna.")
+    drafts = [r for r in current if r["status"] == "draft"]
+    if len(drafts) > 1 or any(len(r.get("versionCodes", [])) != 1 for r in drafts):
+        raise RuntimeError("Revise os múltiplos pacotes pendentes na Play Console.")
+    digest = hashlib.sha256(data).hexdigest()
+    existing = api("GET", edit + "/bundles").get("bundles", [])
+    bundle = next((b for b in existing if b.get("sha256", "").lower() == digest), None)
+    if bundle is None:
+        bundle = api("POST", "/upload" + edit + "/bundles?uploadType=media", data)
+    if bundle["sha256"].lower() != digest:
         raise RuntimeError("O SHA-256 recebido difere do AAB local.")
     code = str(bundle["versionCode"])
+    previous = [int(v) for r in current for v in r.get("versionCodes", [])]
+    if previous and int(code) < max(previous):
+        raise RuntimeError("A faixa interna já tem uma versão mais recente.")
+    if int(code) in previous:
+        api("DELETE", edit)
+        print(f"DSxtrose {code} já presente na faixa interna.")
+        return
     draft = {"versionCodes": [code], "status": "draft"}
-    result = api("PUT", track, {"track": "internal", "releases": current + [draft]})
+    notes = Path(".github/play/pt-BR.txt")
+    if notes.is_file():
+        text = notes.read_text(encoding="utf-8").strip()
+        if not 1 <= len(text) <= 500:
+            raise ValueError("As notas devem ter de 1 a 500 caracteres.")
+        draft["releaseNotes"] = [{"language": "pt-BR", "text": text}]
+    releases = [r for r in current if r["status"] == "completed"] + [draft]
+    result = api("PUT", track, {"track": "internal", "releases": releases})
     if not any(r.get("status") == "draft" and code in r.get("versionCodes", [])
                for r in result.get("releases", [])):
         raise RuntimeError("O Google Play não confirmou o rascunho.")

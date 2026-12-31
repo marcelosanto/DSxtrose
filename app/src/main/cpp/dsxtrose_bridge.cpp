@@ -3,6 +3,9 @@
 // então a thread de emulação e a UI nunca tocam o NDS ao mesmo tempo.
 #include <jni.h>
 #include <android/log.h>
+#include <android/bitmap.h>
+#include "display_pixels.h"
+#include "core/cpu/idle_loop.h"
 
 #include <chrono>
 #include <cstring>
@@ -205,20 +208,47 @@ Java_com_capixabaapps_dsxtrose_core_NativeDsperate_nativeRunFrame(
 }
 
 JNIEXPORT jboolean JNICALL
-Java_com_capixabaapps_dsxtrose_core_NativeDsperate_nativeCopyFramebuffer(
-    JNIEnv* env, jobject, jlong handle, jint screen, jobject direct_buffer) {
+Java_com_capixabaapps_dsxtrose_core_NativeDsperate_nativeDrawScreens(
+    JNIEnv* env, jobject, jlong handle, jobject top, jobject bottom) {
   Session* s = from_handle(handle);
-  if (!s || !direct_buffer) return JNI_FALSE;
-  void* dst = env->GetDirectBufferAddress(direct_buffer);
-  const jlong capacity = env->GetDirectBufferCapacity(direct_buffer);
-  constexpr size_t kBytes = 256 * 192 * 4;
-  if (!dst || capacity < static_cast<jlong>(kBytes)) return JNI_FALSE;
+  if (!s || (!top && !bottom)) return JNI_FALSE;
   std::lock_guard<std::mutex> lock(s->mutex);
   if (!s->nds) return JNI_FALSE;
-  const ds::u32* fb = s->nds->gpu.framebuffer(screen == 0 ? 0 : 1);
-  if (!fb) return JNI_FALSE;
-  std::memcpy(dst, fb, kBytes);
+  const jobject targets[] = {top, bottom};
+  for (int i = 0; i < 2; ++i) {
+    if (!targets[i]) continue;
+    AndroidBitmapInfo info{};
+    if (AndroidBitmap_getInfo(env, targets[i], &info) != ANDROID_BITMAP_RESULT_SUCCESS ||
+        info.format != ANDROID_BITMAP_FORMAT_RGBA_8888 || info.width != 256 ||
+        info.height != 192 || info.stride < 1024 || info.stride % 4) return JNI_FALSE;
+    void* dst = nullptr;
+    const auto* source = s->nds->gpu.framebuffer(i);
+    if (!source || AndroidBitmap_lockPixels(env, targets[i], &dst) != ANDROID_BITMAP_RESULT_SUCCESS)
+      return JNI_FALSE;
+    copy_display_rgba(source, static_cast<uint8_t*>(dst), info.stride);
+    if (AndroidBitmap_unlockPixels(env, targets[i]) != ANDROID_BITMAP_RESULT_SUCCESS)
+      return JNI_FALSE;
+  }
   return JNI_TRUE;
+}
+
+// Leitura somente nas janelas de diagnóstico. Contadores do core são cumulativos.
+JNIEXPORT void JNICALL
+Java_com_capixabaapps_dsxtrose_core_NativeDsperate_nativeCounters(
+    JNIEnv* env, jobject, jlong handle, jlongArray counters) {
+  Session* s = from_handle(handle);
+  if (!s || !counters || env->GetArrayLength(counters) < 6) return;
+  std::lock_guard<std::mutex> lock(s->mutex);
+  const auto& idle = ds::cpu::idle_loop_stats();
+  jlong values[6] = {static_cast<jlong>(idle.queries), static_cast<jlong>(idle.hits)};
+  if (s->jit_attached) {
+    const auto& jit = ds::jit::stats();
+    values[2] = jit.blocks_translated;
+    values[3] = jit.instrs_fallback;
+    values[4] = jit.blocks_invalidated;
+    values[5] = jit.wait_loop_runs;
+  }
+  env->SetLongArrayRegion(counters, 0, 6, values);
 }
 
 // Áudio pull: copia frames s16 estéreo intercalados; retorna quantos frames.
