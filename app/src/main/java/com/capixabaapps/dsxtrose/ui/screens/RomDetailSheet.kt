@@ -382,14 +382,14 @@ fun RomDetailSheet(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Recompilador JIT (ARM9/ARM7)", style = MaterialTheme.typography.titleSmall)
-                            Text("Aplica configuração games/${rom.gameCode}.ini", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Requer JIT global ativo. Aplicado ao abrir o jogo.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Switch(checked = jit, onCheckedChange = { jit = it })
                     }
                     Spacer(Modifier.height(12.dp))
-                    Text("Frameskip: ${if (frameSkip < 0) "Automático" else "$frameSkip"}", style = MaterialTheme.typography.titleSmall)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
-                        listOf(-1 to "Auto", 0 to "0", 1 to "1", 2 to "2", 3 to "3").forEach { (value, label) ->
+                    Text("Frameskip: ${if (frameSkip == -1) "Global" else if (frameSkip == -2) "Automático" else "$frameSkip"}", style = MaterialTheme.typography.titleSmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(top = 6.dp)) {
+                        listOf(-1 to "Global", -2 to "Auto", 0 to "0", 1 to "1", 2 to "2", 3 to "3").forEach { (value, label) ->
                             val selected = frameSkip == value
                             Surface(
                                 onClick = { frameSkip = value },
@@ -397,7 +397,7 @@ fun RomDetailSheet(
                                 color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
                                 modifier = Modifier.height(48.dp),
                             ) {
-                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 7.dp)) {
                                     Text(label, style = MaterialTheme.typography.labelLarge, color = if (selected) CyanPrimary else MaterialTheme.colorScheme.onSurface)
                                 }
                             }

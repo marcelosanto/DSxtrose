@@ -57,6 +57,10 @@ Não são necessários segredos. Os pacotes release exigem assinatura antes da i
 
 ## Desempenho
 
+O JIT precisa estar permitido nas configurações gerais e no jogo. Reabra o jogo para aplicar a mudança. O menu de pausa indica se o DSperate conseguiu ativá-lo ou se usou o interpretador.
+
+Nos detalhes do jogo, **Global** segue a preferência geral e **Auto** força o modo automático. O antigo valor padrão por jogo (-1) passa a seguir a preferência geral. Se você tinha escolhido Auto para uma ROM e usa um valor fixo global, selecione Auto novamente nessa ROM.
+
 O frameskip **Auto** pede ao DSperate para omitir um desenho quando o emulador acumula mais de meio quadro de atraso. Depois de cada pedido, solicita um quadro desenhado. Use **0** para desativar o salto em velocidade normal. O turbo prioriza o último quadro do lote. O core pode recusar saltos para proteger a captura de vídeo do jogo.
 
 Para comparar duas builds no mesmo aparelho, use a mesma cena, configurações e velocidade. Com o Android conectado por ADB, habilite o diagnóstico antes de abrir o jogo.
@@ -66,7 +70,9 @@ adb shell setprop log.tag.DSxtrosePerf DEBUG
 adb logcat -s DSxtrosePerf:D
 ```
 
-A cada 300 lotes, o log informa os quadros emulados por segundo (`emuFPS`), os enviados à interface (`publishedFPS`) e o percentil 95 do tempo de processamento do lote em microssegundos (`p95BatchUs`). Esse tempo inclui fila, áudio e publicação, sem a espera intencional do limitador. Em 1×, cada lote contém um quadro. A publicação não mede a taxa física da tela. Para desligar, execute `adb shell setprop log.tag.DSxtrosePerf INFO` e reabra o jogo.
+A cada 300 lotes, compare `emuFPS` (quadros emulados), `publishedFPS` (pares de bitmaps atualizados na interface) e `p95BatchUs` (percentil 95 do lote, incluindo fila, sem espera do limitador ou da apresentação assíncrona). A 1×, cada lote equivale a um quadro. A publicação não mede a taxa física da tela.
+
+As médias em microssegundos por quadro emulado separam `coreUs` (run_frame), `bridgeUs` (restante da chamada JNI de execução, incluindo entrada e decisão de salto), `audioUs` (drenagem, reamostragem e envio à fila) e `copyJniUsPerFrame` (cópia dos LCDs, incluindo zeros nos saltos). `presentUs` é a média por par publicado na UI. A escrita no AudioTrack roda em outra thread. `audioQueuedFrames` mede a fila de software em pares estéreo. Compare a variação dos contadores cumulativos `audioDroppedFrames` e `underruns` durante a mesma cena. Para desligar, execute `adb shell setprop log.tag.DSxtrosePerf INFO` e reabra o jogo.
 
 ## Créditos
 

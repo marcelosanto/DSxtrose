@@ -144,7 +144,7 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("Recompilador JIT (ARM9/ARM7)", style = MaterialTheme.typography.titleSmall)
+                        Text("Permitir JIT ao abrir jogos", style = MaterialTheme.typography.titleSmall)
                         Switch(
                             checked = settings.jitEnabled,
                             onCheckedChange = { onCoreOptionsChange(it, settings.frameSkip) },

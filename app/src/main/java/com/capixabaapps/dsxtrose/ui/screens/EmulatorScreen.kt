@@ -125,6 +125,8 @@ import com.capixabaapps.dsxtrose.core.FramePolicy
 import com.capixabaapps.dsxtrose.core.SessionQueue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import com.capixabaapps.dsxtrose.core.effectiveSkip
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -208,18 +210,24 @@ fun EmulatorScreen(
         }
     }
 
-    // A fila suspende enquanto a UI publica o quadro. Os bitmaps visíveis
-    // nunca são alterados pelo worker durante o desenho ou a captura.
-    suspend fun publishFrame() {
-        coreEngine.captureScreens()
-        withContext(Dispatchers.Main.immediate) {
-            coreEngine.publishScreens(topBitmap, bottomBitmap)
-            frameTick.longValue++
+    val notifications = remember(session) { Channel<Unit>(Channel.CONFLATED) }
+    fun presentLatest() {
+        if (coreEngine.publishScreens(topBitmap, bottomBitmap)) frameTick.longValue++
+    }
+    LaunchedEffect(queue) {
+        for (signal in notifications) {
+            androidx.compose.runtime.withFrameNanos { presentLatest() }
         }
+    }
+    fun publishFrame() {
+        coreEngine.captureScreens()
+        notifications.trySend(Unit)
     }
 
     suspend fun save(slot: Int, auto: Boolean, layout: String) {
         val bytes = coreEngine.serializeState()
+        // Sem outro produtor durante o save. Drena o último quadro antes da miniatura.
+        withContext(Dispatchers.Main.immediate) { presentLatest() }
         val (file, thumb) = SaveStateFiles.writeState(
             context, saveKey, slot, bytes, topBitmap, bottomBitmap,
         )
@@ -277,7 +285,7 @@ fun EmulatorScreen(
     LaunchedEffect(queue) {
         try {
             val warning = queue.submit {
-                check(coreEngine.loadRom(rom, null)) { coreEngine.lastError ?: "ROM inválida" }
+                check(coreEngine.loadRom(rom, null, settings.jitEnabled)) { coreEngine.lastError ?: "ROM inválida" }
                 val failure = session.initialLoadSlot?.let { runCatching { restore(it) }.exceptionOrNull() }
                 publishFrame()
                 failure
@@ -346,6 +354,10 @@ fun EmulatorScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    LaunchedEffect(queue, ready, settings.audioEnabled, settings.audioVolume) {
+        if (ready) queue.post { coreEngine.configureAudio(settings.audioEnabled, settings.audioVolume) }
+    }
+    val skipSetting = effectiveSkip(settings.frameSkip, rom.frameSkip)
     val running = ready && foreground && !isPaused && !leaving
     LaunchedEffect(queue, ready, isPaused) {
         if (ready && isPaused) request({ coreEngine.pause() })
@@ -359,54 +371,58 @@ fun EmulatorScreen(
         }
     }
 
-    LaunchedEffect(queue, running, fastForward, settings.fastForwardMultiplier, settings.jitEnabled, settings.frameSkip) {
+    LaunchedEffect(queue, running, fastForward, settings.fastForwardMultiplier, skipSetting) {
         if (!running) return@LaunchedEffect
         skipFailedAutoSave = false
-        var frames = 0
-        var last = System.nanoTime()
-        val clock = FrameClock(last)
-        val steps = if (fastForward) settings.fastForwardMultiplier.coerceIn(1, 4) else 1
-        val policy = FramePolicy(settings.frameSkip, steps)
-        val profile = android.util.Log.isLoggable("DSxtrosePerf", android.util.Log.DEBUG)
-        val costs = if (profile) LongArray(300) else null
-        var sample = 0
-        var published = 0
-        var windowStart = last
-        while (isActive) {
-            if (leaving || !foreground || isPaused) break
-            val start = if (profile) System.nanoTime() else 0L
-            val changed = queue.submit {
-                if (leaving || !foreground || isPaused) return@submit false
-                var updated = false
-                repeat(steps) { index ->
-                    val skip = policy.next(index, clock.late)
-                    if (coreEngine.runFrame(settings.jitEnabled, skip, steps > 1)) updated = true
+        withContext(Dispatchers.Default) {
+            var frames = 0
+            var last = System.nanoTime()
+            val clock = FrameClock(last)
+            val steps = if (fastForward) settings.fastForwardMultiplier.coerceIn(1, 4) else 1
+            val policy = FramePolicy(skipSetting, steps)
+            val profile = coreEngine.profile
+            if (profile) queue.submit { coreEngine.beginProfile() }.await()
+            val costs = if (profile) LongArray(300) else null
+            var sample = 0
+            var previous = coreEngine.publications.get()
+            var windowStart = last
+            while (isActive) {
+                if (leaving || !foreground || isPaused) break
+                val start = if (profile) System.nanoTime() else 0L
+                queue.submit {
+                    if (leaving || !foreground || isPaused) return@submit
+                    var updated = false
+                    repeat(steps) { index ->
+                        val skip = policy.next(index, clock.late)
+                        if (coreEngine.runFrame(skip, steps > 1)) updated = true
+                    }
+                    if (updated) publishFrame()
+                }.await()
+                frames += steps
+                val now = System.nanoTime()
+                if (costs != null) {
+                    costs[sample++] = now - start
+                    if (sample == costs.size) {
+                        val total = coreEngine.publications.get()
+                        val published = (total - previous).toInt()
+                        previous = total
+                        val metrics = queue.submit { coreEngine.metrics(sample * steps, published) }.await()
+                        costs.sort()
+                        val seconds = (now - windowStart) / 1e9
+                        android.util.Log.d("DSxtrosePerf",
+                            "turbo=$steps skip=$skipSetting emuFPS=${(sample * steps / seconds).toInt()} " +
+                                "publishedFPS=${(published / seconds).toInt()} p95BatchUs=${costs[284] / 1000} $metrics")
+                        windowStart = now
+                        sample = 0
+                    }
                 }
-                if (updated) publishFrame()
-                updated
-            }.await()
-            frames += steps
-            val now = System.nanoTime()
-            if (costs != null) {
-                costs[sample++] = now - start
-                if (changed) published++
-                if (sample == costs.size) {
-                    costs.sort()
-                    val seconds = (now - windowStart) / 1e9
-                    android.util.Log.d("DSxtrosePerf",
-                        "turbo=$steps skip=${settings.frameSkip} emuFPS=${(sample * steps / seconds).toInt()} " +
-                            "publishedFPS=${(published / seconds).toInt()} p95BatchUs=${costs[284] / 1000}")
-                    windowStart = now
-                    sample = 0
-                    published = 0
+                if (now - last >= 1_000_000_000L) {
+                    fpsDisplay = (frames * 1_000_000_000L / (now - last)).toInt()
+                    frames = 0
+                    last = now
                 }
+                delay(clock.delayMillis(now))
             }
-            if (now - last >= 1_000_000_000L) {
-                fpsDisplay = (frames * 1_000_000_000L / (now - last)).toInt()
-                frames = 0
-                last = now
-            }
-            delay(clock.delayMillis(now))
         }
     }
 
@@ -652,6 +668,7 @@ fun EmulatorScreen(
             modifier = Modifier.fillMaxSize(),
         ) {
             PauseMenuOverlay(
+                jitStatus = coreEngine.jitStatus,
                 romTitle = rom.title,
                 gameCode = rom.gameCode,
                 saveStates = saveStates,
@@ -676,6 +693,7 @@ fun EmulatorScreen(
                 onResetRom = {
                     if (ready && !leaving) request({
                         coreEngine.reset()
+                        publishFrame()
                         coreEngine.setCheats(cheats, settings.masterCheatsEnabled)
                     }) {
                         isPaused = false
@@ -1010,6 +1028,7 @@ private fun DsScreenCanvas(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PauseMenuOverlay(
+    jitStatus: String,
     romTitle: String,
     gameCode: String,
     saveStates: List<SaveStateEntity>,
@@ -1057,7 +1076,7 @@ private fun PauseMenuOverlay(
                 ) {
                     Column(Modifier.weight(1f)) {
                         Text(romTitle, style = MaterialTheme.typography.titleLarge, maxLines = 1)
-                        Text("PAUSADO • $gameCode", fontFamily = JetBrainsMonoFontFamily, style = MaterialTheme.typography.labelSmall, color = CyanPrimary)
+                        Text("PAUSADO • $gameCode • $jitStatus", fontFamily = JetBrainsMonoFontFamily, style = MaterialTheme.typography.labelSmall, color = CyanPrimary)
                     }
                     Button(
                         onClick = onResume,

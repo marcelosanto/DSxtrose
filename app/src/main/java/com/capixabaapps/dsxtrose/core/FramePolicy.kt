@@ -14,3 +14,12 @@ internal class FramePolicy(private val setting: Int, private val steps: Int) {
         return if (requested) -1 else 0
     }
 }
+
+internal fun effectiveJit(global: Boolean, game: Boolean) = global && game
+
+// O valor padrão antigo (-1) herda a preferência geral. -2 força Auto.
+internal fun effectiveSkip(global: Int, game: Int): Int = when (game) {
+    -2 -> -1
+    in 0..3 -> game
+    else -> global.coerceIn(-1, 3)
+}

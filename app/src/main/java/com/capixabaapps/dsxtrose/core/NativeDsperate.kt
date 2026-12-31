@@ -12,6 +12,8 @@ object NativeDsperate {
     }
 
     external fun nativeCreate(): Long
+    external fun nativeJitActive(handle: Long): Boolean
+    external fun nativeReadCoreTime(handle: Long): Long
     external fun nativeDestroy(handle: Long)
 
     /** Retorna null em sucesso ou a mensagem de erro do core. */

@@ -11,7 +11,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /**
- * Uma thread por sessão para JNI e áudio. O fechamento drena os comandos
+ * Uma thread por sessão para JNI e produção de PCM. O fechamento drena os comandos
  * aceitos mesmo se o Compose cancelar quem aguardava o resultado.
  */
 internal class SessionQueue(private val report: (Throwable) -> Unit) {

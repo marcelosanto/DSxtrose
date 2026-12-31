@@ -4,6 +4,7 @@
 #include <jni.h>
 #include <android/log.h>
 
+#include <chrono>
 #include <cstring>
 #include <memory>
 #include <mutex>
@@ -26,6 +27,8 @@ struct Session {
   std::mutex mutex;
   std::unique_ptr<ds::NDS> nds;
   bool jit_attached = false;
+  bool profile = false;
+  jlong core_ns = 0;
   std::string last_error;
   // Reutilizado sob o mutex da sessão até concluir a cópia para a JVM.
   std::vector<ds::s16> audio_buffer;
@@ -68,6 +71,25 @@ Java_com_capixabaapps_dsxtrose_core_NativeDsperate_nativeDestroy(JNIEnv*, jobjec
     destroy_nds(s);
   }
   delete s;
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_capixabaapps_dsxtrose_core_NativeDsperate_nativeReadCoreTime(JNIEnv*, jobject, jlong handle) {
+  Session* s = from_handle(handle);
+  if (!s) return 0;
+  std::lock_guard<std::mutex> lock(s->mutex);
+  s->profile = true;
+  const jlong elapsed = s->core_ns;
+  s->core_ns = 0;
+  return elapsed;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_capixabaapps_dsxtrose_core_NativeDsperate_nativeJitActive(JNIEnv*, jobject, jlong handle) {
+  Session* s = from_handle(handle);
+  if (!s) return JNI_FALSE;
+  std::lock_guard<std::mutex> lock(s->mutex);
+  return s->nds && s->jit_attached ? JNI_TRUE : JNI_FALSE;
 }
 
 // Carrega a ROM (bytes .nds já extraídos do zip, se era o caso) com
@@ -173,7 +195,12 @@ Java_com_capixabaapps_dsxtrose_core_NativeDsperate_nativeRunFrame(
     skip = frame_skip < 0 && period == 1;
   }
   gpu.set_frame_skip(skip);
+  using Clock = std::chrono::steady_clock;
+  const auto start = s->profile ? Clock::now() : Clock::time_point{};
   s->nds->run_frame();
+  if (s->profile) {
+    s->core_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start).count();
+  }
   return drawn ? JNI_TRUE : JNI_FALSE;
 }
 

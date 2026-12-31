@@ -37,7 +37,7 @@ data class RomEntity(
     val preferredSkinId: String? = null,
     val autoSaveEnabled: Boolean = true,
     val jitEnabled: Boolean = true,
-    val frameSkip: Int = -1, // -1 = Auto
+    val frameSkip: Int = -1, // -1 = global, -2 = Auto
 ) {
     val displayCoverPath: String?
         get() = customCoverPath ?: folderCoverPath ?: iconPath

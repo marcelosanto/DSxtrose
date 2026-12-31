@@ -69,19 +69,52 @@ class DsperateNativeEngine(private val context: Context) {
     var lastError: String? = null
         private set
 
-    private val topBuffer: ByteBuffer =
-        ByteBuffer.allocateDirect(SCREEN_WIDTH * SCREEN_HEIGHT * 4).order(ByteOrder.nativeOrder())
-    private val bottomBuffer: ByteBuffer =
-        ByteBuffer.allocateDirect(SCREEN_WIDTH * SCREEN_HEIGHT * 4).order(ByteOrder.nativeOrder())
+    private class Screens {
+        private fun buffer() = ByteBuffer.allocateDirect(SCREEN_WIDTH * SCREEN_HEIGHT * 4)
+            .order(ByteOrder.nativeOrder())
+        val top = buffer()
+        val bottom = buffer()
+    }
+    private val screens = LatestFrame { Screens() }
+    private var output: AudioOutput? = null
+    private var enabled = false
+    private var muted = true
+    @Volatile var jitStatus = "Inicializando"
+        private set
+    val profile = Log.isLoggable("DSxtrosePerf", Log.DEBUG)
+    private var runNs = 0L
+    private var audioNs = 0L
+    private var copyNs = 0L
+    private val presentationNs = java.util.concurrent.atomic.AtomicLong()
+    internal val publications = java.util.concurrent.atomic.AtomicLong()
 
-    private var audioTrack: AudioTrack? = null
+    fun beginProfile() {
+        runNs = 0
+        audioNs = 0
+        copyNs = 0
+        presentationNs.set(0)
+        NativeDsperate.nativeReadCoreTime(handle)
+    }
+
+    fun metrics(frames: Int, published: Int): String {
+        val coreNs = NativeDsperate.nativeReadCoreTime(handle)
+        val info = "coreUs=${coreNs / frames / 1000} bridgeUs=${(runNs - coreNs) / frames / 1000} " +
+            "audioUs=${audioNs / frames / 1000} " +
+            "copyJniUsPerFrame=${copyNs / frames / 1000} presentUs=${presentationNs.getAndSet(0) / maxOf(1, published) / 1000} " +
+            (output?.stats() ?: "audio=off")
+        runNs = 0
+        audioNs = 0
+        copyNs = 0
+        return info
+    }
+
     private val discardAudio = ShortArray(0)
     private val audioIn = ShortArray(4096 * 2)
     private var audioOut = ShortArray(16384)
     private val resampler = StereoResampler()
-    private var audioPlaying = false
 
-    fun loadRom(rom: RomEntity, cachedRomFile: File?): Boolean {
+
+    fun loadRom(rom: RomEntity, cachedRomFile: File?, globalJit: Boolean): Boolean {
         check(!closed && handle == 0L)
         lastError = null
         val bytes = readRomBytes(rom, cachedRomFile)
@@ -94,13 +127,13 @@ class DsperateNativeEngine(private val context: Context) {
         battery = File(context.filesDir, "battery/${rom.saveKey}.sav")
         handle = NativeDsperate.nativeCreate()
         check(handle != 0L)
-        jitEnabled = rom.jitEnabled
+        jitEnabled = effectiveJit(globalJit, rom.jitEnabled)
         return startCore(bytes)
     }
 
     private fun startCore(bytes: ByteArray): Boolean {
         active = false
-        stopAudio()
+        silence()
         val error = NativeDsperate.nativeLoadRom(handle, bytes, jitEnabled)
         if (error != null) {
             lastError = error
@@ -117,7 +150,11 @@ class DsperateNativeEngine(private val context: Context) {
         lastBatteryWrites = NativeDsperate.nativeBatteryWrites(handle)
         framesSinceFlush = 0
         active = true
-        startAudio()
+        jitStatus = when {
+            NativeDsperate.nativeJitActive(handle) -> "JIT ativo"
+            jitEnabled -> "Interpretador (JIT indisponível)"
+            else -> "Interpretador (JIT desligado)"
+        }
         return true
     }
 
@@ -207,12 +244,16 @@ class DsperateNativeEngine(private val context: Context) {
         return tokens.mapNotNull { it.toLongOrNull(16)?.toInt() }.toIntArray()
     }
 
-    fun runFrame(jitEnabled: Boolean, frameSkip: Int, turbo: Boolean): Boolean {
+    fun runFrame(frameSkip: Int, turbo: Boolean): Boolean {
         if (!active) return false
-        // Trocar JIT exige recriar a sessão; aplica no próximo load/reset.
-        this.jitEnabled = jitEnabled
+        val start = if (profile) System.nanoTime() else 0L
         val drawn = NativeDsperate.nativeRunFrame(handle, frameSkip)
+        val afterRun = if (profile) System.nanoTime() else 0L
         pumpAudio(turbo)
+        if (profile) {
+            runNs += afterRun - start
+            audioNs += System.nanoTime() - afterRun
+        }
         if (++framesSinceFlush >= 180) {
             framesSinceFlush = 0
             runCatching { flushBattery() }.onFailure { Log.e(TAG, "Save pendente", it) }
@@ -222,17 +263,35 @@ class DsperateNativeEngine(private val context: Context) {
 
     fun captureScreens() {
         check(active)
-        topBuffer.rewind()
-        bottomBuffer.rewind()
-        NativeDsperate.nativeCopyFramebuffer(handle, 0, topBuffer)
-        NativeDsperate.nativeCopyFramebuffer(handle, 1, bottomBuffer)
+        val pair = screens.acquire()
+        val start = if (profile) System.nanoTime() else 0L
+        try {
+            check(NativeDsperate.nativeCopyFramebuffer(handle, 0, pair.top))
+            check(NativeDsperate.nativeCopyFramebuffer(handle, 1, pair.bottom))
+        } catch (error: Throwable) {
+            screens.recycle(pair)
+            throw error
+        }
+        if (profile) copyNs += System.nanoTime() - start
+        screens.publish(pair)
     }
 
-    fun publishScreens(top: Bitmap, bottom: Bitmap) {
-        topBuffer.rewind()
-        bottomBuffer.rewind()
-        top.copyPixelsFromBuffer(topBuffer)
-        bottom.copyPixelsFromBuffer(bottomBuffer)
+    fun publishScreens(top: Bitmap, bottom: Bitmap): Boolean {
+        val pair = screens.take() ?: return false
+        val start = if (profile) System.nanoTime() else 0L
+        try {
+            pair.top.rewind()
+            pair.bottom.rewind()
+            top.copyPixelsFromBuffer(pair.top)
+            bottom.copyPixelsFromBuffer(pair.bottom)
+            if (profile) {
+                presentationNs.addAndGet(System.nanoTime() - start)
+                publications.incrementAndGet()
+            }
+            return true
+        } finally {
+            screens.recycle(pair)
+        }
     }
 
     fun serializeState(): ByteArray {
@@ -261,15 +320,22 @@ class DsperateNativeEngine(private val context: Context) {
         lastBatteryWrites = writes
     }
 
+    fun configureAudio(on: Boolean, volume: Float) {
+        if (on != enabled) {
+            enabled = on
+            if (on) startAudio() else stopAudio()
+        }
+        output?.volume(volume)
+    }
+
     private fun startAudio() {
-        stopAudio()
         resampler.reset()
         val minBuffer = AudioTrack.getMinBufferSize(
             AUDIO_OUT_RATE,
             AudioFormat.CHANNEL_OUT_STEREO,
             AudioFormat.ENCODING_PCM_16BIT,
         )
-        audioTrack = runCatching {
+        output = runCatching {
             AudioTrack.Builder()
                 .setAudioAttributes(
                     AudioAttributes.Builder()
@@ -286,7 +352,7 @@ class DsperateNativeEngine(private val context: Context) {
                 )
                 .setBufferSizeInBytes(maxOf(minBuffer, AUDIO_OUT_RATE / 15 * 4))
                 .setTransferMode(AudioTrack.MODE_STREAM)
-                .build()
+                .build().let { AudioOutput(it, AUDIO_OUT_RATE) }
         }.getOrElse {
             Log.e(TAG, "AudioTrack: ${it.message}")
             null
@@ -294,27 +360,27 @@ class DsperateNativeEngine(private val context: Context) {
     }
 
     private fun silence() {
-        if (audioPlaying) {
-            runCatching { audioTrack?.pause(); audioTrack?.flush() }
-            audioPlaying = false
-        }
+        output?.clear()
+        muted = true
         resampler.reset()
     }
 
     private fun stopAudio() {
-        silence()
-        runCatching { audioTrack?.release() }
-        audioTrack = null
+        val old = output
+        output = null
+        muted = true
+        resampler.reset()
+        old?.close()
     }
 
     private fun pumpAudio(turbo: Boolean) {
-        val track = audioTrack
-        if (turbo || track == null) {
-            // O buffer vazio pede ao JNI que esvazie a fila da SPU sem copiar PCM.
+        val sink = output
+        if (turbo || sink == null) {
             NativeDsperate.nativeTakeAudio(handle, discardAudio)
-            if (audioPlaying) silence()
+            if (!muted) silence()
             return
         }
+        muted = false
         val frames = NativeDsperate.nativeTakeAudio(handle, audioIn)
         if (frames <= 0) return
         // SNDEXCNT pode alternar a frequência no DSi durante a própria sessão.
@@ -326,22 +392,7 @@ class DsperateNativeEngine(private val context: Context) {
             if (audioOut.size < needed) audioOut = ShortArray(needed)
         }
         val count = resampler.convert(audioIn, frames, step, audioOut)
-        // O backpressure ocorre somente no worker. Não descarte escritas parciais.
-        try {
-            if (!audioPlaying) {
-                track.play()
-                audioPlaying = true
-            }
-            var offset = 0
-            while (offset < count) {
-                val written = track.write(audioOut, offset, count - offset, AudioTrack.WRITE_BLOCKING)
-                check(written > 0) { "AudioTrack.write: $written" }
-                offset += written
-            }
-        } catch (e: RuntimeException) {
-            Log.e(TAG, "Falha na saída de áudio", e)
-            stopAudio()
-        }
+        sink.offer(audioOut, count)
     }
 }
 
