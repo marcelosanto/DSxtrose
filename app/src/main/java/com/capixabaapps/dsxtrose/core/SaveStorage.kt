@@ -63,3 +63,12 @@ internal fun writeBattery(file: File, data: ByteArray) {
     }
     atomicWrite(file) { it.write(data) }
 }
+
+// Nunca iniciar uma bateria nova sobre um arquivo danificado ou backup órfão.
+internal fun readBattery(file: File): ByteArray? {
+    if (!file.exists() && !File(file.path + ".bak").exists()) return null
+    check(file.isFile && file.length() > 0) {
+        "Save ausente ou vazio. Confira o backup .sav.bak antes de continuar."
+    }
+    return file.readBytes().also { check(it.isNotEmpty()) { "Save vazio" } }
+}

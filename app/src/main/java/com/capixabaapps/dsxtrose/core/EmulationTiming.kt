@@ -65,3 +65,10 @@ internal class StereoResampler {
         return count
     }
 }
+
+internal fun frameHud(frames: Int, published: Long, elapsedNs: Long): String {
+    require(elapsedNs > 0)
+    fun rate(count: Long) = Math.round(count * 1e9 / elapsedNs)
+    val speed = Math.round(frames * 100.0 * FrameClock.PERIOD_NS / elapsedNs)
+    return "${rate(frames.toLong())}/${rate(published)} FPS\n$speed%"
+}

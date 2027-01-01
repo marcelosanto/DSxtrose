@@ -61,3 +61,14 @@ internal class LatestFrame<T : Any>(factory: () -> T) {
     }
     @Synchronized fun recycle(frame: T) { free.addLast(frame) }
 }
+
+// Pré-carrega até 25 ms de estéreo sem ultrapassar a capacidade do AudioTrack.
+internal class AudioStartup(rate: Int, capacityFrames: Int) {
+    private val target = minOf(rate / 40, capacityFrames).coerceAtLeast(1)
+    private var frames = 0
+    fun ready(samplesWritten: Int): Boolean {
+        frames += samplesWritten / 2
+        return frames >= target
+    }
+    fun reset() { frames = 0 }
+}

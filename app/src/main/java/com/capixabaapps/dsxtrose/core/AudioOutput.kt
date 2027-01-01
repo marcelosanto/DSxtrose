@@ -9,6 +9,7 @@ internal class AudioOutput(private val track: AudioTrack, rate: Int) {
     private val ring = PcmRing(rate / 25 * 2)
     private var closed = false
     private var playing = false
+    private val startup = AudioStartup(rate, track.bufferSizeInFrames)
     private val writer = Thread({
         try {
             val chunk = ShortArray(1024)
@@ -25,7 +26,7 @@ internal class AudioOutput(private val track: AudioTrack, rate: Int) {
                         lock.wait(2)
                     } else {
                         ring.consume(written)
-                        if (!playing) {
+                        if (!playing && startup.ready(written)) {
                             track.play()
                             playing = true
                         }
@@ -53,11 +54,12 @@ internal class AudioOutput(private val track: AudioTrack, rate: Int) {
 
     fun clear() = synchronized(lock) {
         ring.clear()
+        startup.reset()
         if (playing) {
             track.pause()
-            track.flush()
             playing = false
         }
+        track.flush()
     }
 
     fun close() {

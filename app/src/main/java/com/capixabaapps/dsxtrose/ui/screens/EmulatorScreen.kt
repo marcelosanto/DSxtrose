@@ -123,6 +123,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import com.capixabaapps.dsxtrose.core.PresentationGate
 import com.capixabaapps.dsxtrose.core.visibleScreens
 import com.capixabaapps.dsxtrose.core.VisibleScreens
+import com.capixabaapps.dsxtrose.core.frameHud
 import com.capixabaapps.dsxtrose.core.FrameClock
 import com.capixabaapps.dsxtrose.core.FramePolicy
 import com.capixabaapps.dsxtrose.core.SessionQueue
@@ -179,7 +180,7 @@ fun EmulatorScreen(
     var fastForward by remember { mutableStateOf(false) }
     var touchControlsMask by remember { mutableIntStateOf(0) }
     val frameTick = remember(session) { mutableLongStateOf(0L) }
-    var fpsDisplay by remember { mutableIntStateOf(60) }
+    var fpsDisplay by remember(rom.id) { mutableStateOf("— FPS") }
     var statusBanner by remember { mutableStateOf<String?>(null) }
     var showAddCheatDialog by remember { mutableStateOf(false) }
     var currentLayout by remember(rom.id, settings.layoutMode) {
@@ -384,6 +385,7 @@ fun EmulatorScreen(
             val costs = if (profile) LongArray(300) else null
             var sample = 0
             var previous = coreEngine.publications.get()
+            var hudStart = previous
             var windowStart = last
             while (isActive) {
                 if (leaving || !foreground || isPaused) break
@@ -409,14 +411,17 @@ fun EmulatorScreen(
                         costs.sort()
                         val seconds = (now - windowStart) / 1e9
                         android.util.Log.d("DSxtrosePerf",
-                            "turbo=$steps skip=$skipSetting emuFPS=${(sample * steps / seconds).toInt()} " +
+                            "rom=${rom.id} light=${settings.lightMode} nativeKB=${android.os.Debug.getNativeHeapAllocatedSize() / 1024} " +
+                                "turbo=$steps skip=$skipSetting emuFPS=${(sample * steps / seconds).toInt()} " +
                                 "publishedFPS=${(published / seconds).toInt()} p95BatchUs=${costs[284] / 1000} $metrics")
                         windowStart = now
                         sample = 0
                     }
                 }
                 if (now - last >= 1_000_000_000L) {
-                    fpsDisplay = (frames * 1_000_000_000L / (now - last)).toInt()
+                    val total = coreEngine.publications.get()
+                    fpsDisplay = frameHud(frames, total - hudStart, now - last)
+                    hudStart = total
                     frames = 0
                     last = now
                 }
@@ -596,7 +601,7 @@ fun EmulatorScreen(
                         }
                         if (settings.showFps) {
                             Text(
-                                text = "$fpsDisplay FPS",
+                                text = fpsDisplay,
                                 fontFamily = JetBrainsMonoFontFamily,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (fastForward) AmberAccent else EmeraldAccent,
@@ -748,7 +753,7 @@ fun EmulatorScreen(
 
 @Composable
 private fun EmulatorTopStrip(
-    fps: Int,
+    fps: String,
     showFps: Boolean,
     fastForward: Boolean,
     hasGamepad: Boolean,
@@ -790,7 +795,7 @@ private fun EmulatorTopStrip(
             }
             if (showFps) {
                 Text(
-                    text = "${fps}FPS",
+                    text = fps,
                     fontFamily = JetBrainsMonoFontFamily,
                     style = MaterialTheme.typography.labelSmall,
                     color = if (hasGamepad) EmeraldAccent else CyanPrimary,

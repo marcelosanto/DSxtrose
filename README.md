@@ -151,3 +151,21 @@ O workflow aceita `vMAJOR.MINOR.PATCH`, com até três dígitos em MINOR e PATCH
 - **GitHub Releases** recebe APK, AAB e SHA256SUMS após testes e validação da assinatura, JNI e alinhamento. Um release existente com hashes diferentes gera erro.
 - **Play Console** recebe o AAB em teste interno como rascunho, com notas em português. A versão nova atualiza o rascunho anterior da faixa, inclusive o 0.1.0. O fluxo preserva versões concluídas e interrompe diante de um lançamento em andamento, suspenso ou com vários pacotes pendentes. Não inicia distribuição.
 - **Falha de acesso ao Play** não bloqueia o GitHub Release. Após corrigir permissões, reexecute apenas os jobs com falha para reutilizar o mesmo artefato. A opção manual na branch padrão usa a versão local do Gradle.
+
+### Benchmark em Android
+
+O HUD mostra FPS emulado / publicado e a velocidade relativa a 59,8261 Hz. Por exemplo, 60/30 FPS a 100% é esperado no modo leve. A segunda taxa conta trocas de bitmaps pela interface.
+
+Com o celular autorizado por USB, antes de abrir a ROM, execute no computador:
+
+```sh
+python3 scripts/benchmark.py teste-A > /tmp/dsx-A.csv
+```
+
+Abra o jogo e mantenha a mesma cena e os mesmos ajustes nas duas builds. Registre modelo, Android, JIT e cena. Descarte os primeiros cinco minutos de aquecimento e colete por mais 30 minutos. Encerre com Ctrl+C. Repita com outro nome e arquivo para a segunda build. O ID da ROM é local à biblioteca. Para converter um log salvo, acrescente `--log arquivo.log`.
+
+Compare janelas de 300 lotes em 1×. Observe p95BatchUs, memória nativa em KiB e variação dos contadores acumulados de underruns e descartes por sessão. A cada 30 segundos o script tenta registrar temperatura da bateria em décimos de °C, nível da bateria e estado térmico do Android. Campos vazios indicam dados indisponíveis ou sem nova leitura. A bateria não mede a temperatura da CPU. Evite inferir consumo com o aparelho carregando.
+
+### Recuperação de save
+
+Se o arquivo de bateria estiver vazio ou só restar o backup, a abertura é interrompida. Com o app fechado, preserve cópias dos dois arquivos. Se tiver acesso ao diretório privado do aplicativo, copie o backup válido de `battery/<saveKey>.sav.bak` para `battery/<saveKey>.sav` mantendo o original. Confira o progresso sem restaurar um estado antigo. Não limpe os dados do aplicativo.

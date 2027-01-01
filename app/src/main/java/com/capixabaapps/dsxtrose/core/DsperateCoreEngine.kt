@@ -150,8 +150,8 @@ class DsperateNativeEngine(private val context: Context) {
         }
         // Battery save existente entra no chip antes de jogar.
         battery?.let { file ->
-            if (file.exists() && file.length() > 0) {
-                val ok = NativeDsperate.nativeLoadBattery(handle, file.readBytes())
+            readBattery(file)?.let { bytes ->
+                val ok = NativeDsperate.nativeLoadBattery(handle, bytes)
                 check(ok) { "Save incompatível. Arquivo original preservado." }
             }
         }
@@ -294,8 +294,8 @@ class DsperateNativeEngine(private val context: Context) {
         displayed = screens.exchange(displayed) ?: return false
         if (profile) {
             presentationNs.addAndGet(System.nanoTime() - start)
-            publications.incrementAndGet()
         }
+        publications.incrementAndGet()
         return true
     }
 
